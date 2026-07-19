@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DebtRadar — Technical Debt Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0B1220; --panel:#121B2E; --line:#22304A; --ink:#E8EDF5; --sub:#8CA0BE;
+    --crit:#EF4444; --high:#F59E0B; --med:#3B82F6; --low:#22C55E; --accent:#60A5FA;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,Segoe UI,Roboto,sans-serif}
+  header{padding:24px 32px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+  header h1{font-size:20px;margin:0;letter-spacing:-.01em}
+  header .sub{color:var(--sub);font-size:13px;margin-top:2px}
+  .wrap{max-width:1100px;margin:0 auto;padding:28px 32px}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:28px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+  .card .num{font-size:28px;font-weight:700}
+  .card .label{color:var(--sub);font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;margin-top:4px}
+  .grid2{display:grid;grid-template-columns:1.4fr 1fr;gap:20px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+  .panel h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--sub);margin:0 0 16px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th{text-align:left;color:var(--sub);font-weight:500;padding:8px 6px;border-bottom:1px solid var(--line)}
+  td{padding:10px 6px;border-bottom:1px solid var(--line)}
+  .badge{padding:3px 9px;border-radius:20px;font-size:11.5px;font-weight:600;text-transform:capitalize}
+  .badge.critical{background:rgba(239,68,68,.15);color:var(--crit)}
+  .badge.high{background:rgba(245,158,11,.15);color:var(--high)}
+  .badge.medium{background:rgba(59,130,246,.15);color:var(--med)}
+  .badge.low{background:rgba(34,197,94,.15);color:var(--low)}
+  select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:12.5px}
+  .status-select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12px}
+  .filters{display:flex;gap:10px;margin-bottom:16px}
+  .comp{color:var(--sub);font-size:12px;font-family:monospace}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>DebtRadar</h1>
+    <div class="sub">Technical debt tracking &amp; modernization dashboard</div>
+  </div>
+  <div class="sub" id="conn-status">connecting…</div>
+</header>
+
+<div class="wrap">
+  <div class="cards">
+    <div class="card"><div class="num" id="m-open">–</div><div class="label">Open</div></div>
+    <div class="card"><div class="num" id="m-progress">–</div><div class="label">In Progress</div></div>
+    <div class="card"><div class="num" id="m-resolved">–</div><div class="label">Resolved</div></div>
+    <div class="card"><div class="num" id="m-hours">–</div><div class="label">Est. Hours Open</div></div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h2>Debt Items</h2>
+      <div class="filters">
+        <select id="filter-severity" onchange="load()">
+          <option value="">All severities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+        <select id="filter-status" onchange="load()">
+          <option value="">All statuses</option>
+          <option value="open">Open</option>
+          <option value="in_progress">In Progress</option>
+          <option value="resolved">Resolved</option>
+        </select>
+      </div>
+      <table>
+        <thead><tr><th>Title</th><th>Component</th><th>Severity</th><th>Status</th><th>Est.</th></tr></thead>
+        <tbody id="items-body"></tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <h2>By Severity</h2>
+      <canvas id="chart" height="220"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = window.DEBTRADAR_API_BASE || 'http://localhost:8080';
+let chart;
+
+async function load() {
+  const severity = document.getElementById('filter-severity').value;
+  const status = document.getElementById('filter-status').value;
+  const params = new URLSearchParams();
+  if (severity) params.set('severity', severity);
+  if (status) params.set('status', status);
+
+  try {
+    const [itemsRes, metricsRes] = await Promise.all([
+      fetch(`${API}/api/debt-items?${params}`),
+      fetch(`${API}/api/metrics`)
+    ]);
+    const items = await itemsRes.json();
+    const metrics = await metricsRes.json();
+    document.getElementById('conn-status').textContent = 'connected';
+    renderItems(items);
+    renderMetrics(metrics);
+  } catch (e) {
+    document.getElementById('conn-status').textContent = 'backend unreachable';
+    console.error(e);
+  }
+}
+
+function renderItems(items) {
+  const body = document.getElementById('items-body');
+  body.innerHTML = items.map(it => `
+    <tr>
+      <td>${escapeHtml(it.title)}</td>
+      <td class="comp">${escapeHtml(it.component)}</td>
+      <td><span class="badge ${it.severity}">${it.severity}</span></td>
+      <td>
+        <select class="status-select" onchange="updateStatus('${it.id}', this.value)">
+          ${['open','in_progress','resolved'].map(s =>
+            `<option value="${s}" ${s === it.status ? 'selected' : ''}>${s.replace('_',' ')}</option>`
+          ).join('')}
+        </select>
+      </td>
+      <td>${it.est_hours}h</td>
+    </tr>
+  `).join('');
+}
+
+function renderMetrics(m) {
+  document.getElementById('m-open').textContent = m.total_open;
+  document.getElementById('m-progress').textContent = m.total_in_progress;
+  document.getElementById('m-resolved').textContent = m.total_resolved;
+  document.getElementById('m-hours').textContent = m.est_hours_open;
+
+  const labels = ['critical','high','medium','low'];
+  const data = labels.map(l => m.by_severity[l] || 0);
+  const colors = ['#EF4444','#F59E0B','#3B82F6','#22C55E'];
+
+  if (chart) chart.destroy();
+  chart = new Chart(document.getElementById('chart'), {
+    type: 'doughnut',
+    data: { labels, datasets: [{ data, backgroundColor: colors, borderWidth: 0 }] },
+    options: {
+      plugins: { legend: { position: 'bottom', labels: { color: '#8CA0BE' } } },
+      cutout: '65%'
+    }
+  });
+}
+
+async function updateStatus(id, status) {
+  await fetch(`${API}/api/debt-items/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status })
+  });
+  load();
+}
+
+function escapeHtml(s) {
+  const div = document.createElement('div');
+  div.textContent = s;
+  return div.innerHTML;
+}
+
+load();
+setInterval(load, 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+package debtradar.v1;
+
+option go_package = "debtradar/proto/debtradarv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/empty.proto";
+
+// DebtService defines the gRPC contract for the technical-debt tracker.
+// The REST API in this demo (see ../handlers.go) is the implemented
+// transport; this definition documents how the same domain logic would
+// be exposed over gRPC for internal service-to-service calls, e.g. if
+// another team's service needed to query open debt items programmatically
+// instead of going through the public REST gateway.
+service DebtService {
+  rpc ListDebtItems(ListDebtItemsRequest) returns (ListDebtItemsResponse);
+  rpc GetDebtItem(GetDebtItemRequest) returns (DebtItem);
+  rpc CreateDebtItem(CreateDebtItemRequest) returns (DebtItem);
+  rpc UpdateDebtItem(UpdateDebtItemRequest) returns (DebtItem);
+  rpc DeleteDebtItem(DeleteDebtItemRequest) returns (google.protobuf.Empty);
+  rpc GetMetrics(google.protobuf.Empty) returns (Metrics);
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_LOW = 1;
+  SEVERITY_MEDIUM = 2;
+  SEVERITY_HIGH = 3;
+  SEVERITY_CRITICAL = 4;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_OPEN = 1;
+  STATUS_IN_PROGRESS = 2;
+  STATUS_RESOLVED = 3;
+}
+
+message DebtItem {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string component = 4;
+  Severity severity = 5;
+  Status status = 6;
+  double est_hours = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+  google.protobuf.Timestamp resolved_at = 10;
+}
+
+message ListDebtItemsRequest {
+  Severity severity_filter = 1;
+  Status status_filter = 2;
+}
+
+message ListDebtItemsResponse {
+  repeated DebtItem items = 1;
+}
+
+message GetDebtItemRequest {
+  string id = 1;
+}
+
+message CreateDebtItemRequest {
+  string title = 1;
+  string description = 2;
+  string component = 3;
+  Severity severity = 4;
+  double est_hours = 5;
+}
+
+message UpdateDebtItemRequest {
+  string id = 1;
+  optional Status status = 2;
+  optional Severity severity = 3;
+  optional double est_hours = 4;
+}
+
+message DeleteDebtItemRequest {
+  string id = 1;
+}
+
+message Metrics {
+  int32 total_open = 1;
+  int32 total_in_progress = 2;
+  int32 total_resolved = 3;
+  map<string, int32> by_severity = 4;
+  double est_hours_open = 5;
+}

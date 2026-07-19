@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Vet, Test & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: backend/go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test with coverage
+        run: go test ./... -race -coverprofile=coverage.out
+      - name: Enforce coverage threshold
+        run: |
+          COVERAGE=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
+          echo "Total coverage: $COVERAGE%"
+          awk -v cov="$COVERAGE" 'BEGIN { if (cov < 60) { print "Coverage below 60% threshold"; exit 1 } }'
+      - name: Build
+        run: go build -o debtradar-server .
+
+  alertservice:
+    name: Build & Test C# Alert Service
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: alertservice
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build
+        run: dotnet build
+      - name: Run tests
+        run: dotnet run -- --test
+
+  docker:
+    name: Build Container Images
+    needs: [test, alertservice]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -t debtradar-backend:${{ github.sha }} ./backend
+      - name: Build frontend image
+        run: docker build -t debtradar-frontend:${{ github.sha }} ./frontend
+      - name: Build alert service image
+        run: docker build -t debtradar-alertservice:${{ github.sha }} ./alertservice
